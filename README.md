@@ -10,41 +10,47 @@ Production-ready MetaTrader 5 signal & auto-execution bot for **BTCUSD** using:
 
 ---
 
-## 1. VPS Quick Start (Windows VPS with MetaTrader 5)
+## 1. Windows VPS Quick Start (No Venv Needed)
 
 ```powershell
 git clone https://github.com/RyzEnHunTer/BTC.git
 cd BTC
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-Copy-Item config.example.json config.json
 ```
-
-Edit `config.json` (never commit secrets — `config.local.json` and `.env` are gitignored):
-- Set `"symbol"` to match your MT5 Market Watch name (e.g. `"BTCUSD"`, `"BTCUSDm"`).
-- Set `"risk_dollars"` (e.g. `50.0` for `$5k` account).
-- Add `"telegram_bot_token"` + `"telegram_chat_id"` and/or `"discord_webhook_url"` for instant mobile alerts.
 
 ---
 
-## 2. Running the Algo
+## 2. Easy CLI Setup for Notifications & Risk
 
-Always verify unit tests and a single `--once` snapshot before leaving it in `--loop`:
+Run the interactive terminal wizard (saves to `config.json`, which is gitignored, and sends a test alert):
 
 ```powershell
-# 1. Run unit tests
-python -m unittest discover -s tests
+python btc_live_algo.py --setup
+```
 
-# 2. Test live MT5 connection & broker time offset
+Or pass credentials directly from the CLI in one command:
+
+```powershell
+python btc_live_algo.py --tg-token "YOUR_BOT_TOKEN" --tg-chat-id "YOUR_CHAT_ID" --test-notify
+# Or for Discord:
+python btc_live_algo.py --discord-webhook "https://discord.com/api/webhooks/..." --test-notify
+```
+
+---
+
+## 3. Running the Algo
+
+```powershell
+# 1. Verify unit tests & live MT5 connection
+python -m unittest discover -s tests
 python btc_live_algo.py --once
 
-# 3. Run Saturday-only live signal & TP/SL notification monitor
+# 2. Run Saturday-only live signal & TP/SL notification monitor
 python btc_live_algo.py --loop --mode signal --risk 50
 
-# 4. Run Mon-Sat live signal monitor (automatically skips Sunday)
+# 3. Run Mon-Sat live signal monitor (automatically skips Sunday)
 python btc_live_algo.py --loop --mode signal --all-days --risk 50
 
-# 5. Live MT5 Auto-Execution (ONLY after verifying on demo first!)
+# 4. Live MT5 Auto-Execution (test on demo first!)
 python btc_live_algo.py --loop --mode auto --risk 50
 ```

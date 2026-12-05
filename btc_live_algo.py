@@ -80,6 +80,61 @@ def load_config(config_path: str | None = None) -> dict:
     return cfg
 
 
+def save_config(cfg: dict, target_path: Path | None = None) -> Path:
+    out_path = target_path or (BASE_DIR / "config.json")
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+    return out_path
+
+
+def run_cli_setup(cfg: dict, logger: logging.Logger) -> dict:
+    """Interactive CLI wizard to save notification credentials and trading settings to config.json."""
+    print("\n" + "=" * 72)
+    print("  BTC LIVE ALGO — CLI NOTIFICATION & TRADING SETUP")
+    print("=" * 72)
+    print("Press ENTER to keep the current/default value shown in [brackets].\n")
+
+    sym = input(f"MT5 Symbol [{cfg['symbol']}]: ").strip()
+    if sym:
+        cfg["symbol"] = sym
+
+    risk_in = input(f"Fixed Risk per Trade USD [{cfg['risk_dollars']}]: ").strip()
+    if risk_in:
+        cfg["risk_dollars"] = float(risk_in)
+
+    mode_in = input(f"Mode (signal / auto) [{cfg['mode']}]: ").strip().lower()
+    if mode_in in ("signal", "auto"):
+        cfg["mode"] = mode_in
+
+    sat_default = "y" if cfg["saturday_only"] else "n"
+    sat_in = input(f"Saturday Only? (y = Sat only, n = Mon-Sat) [{sat_default}]: ").strip().lower()
+    if sat_in in ("y", "yes"):
+        cfg["saturday_only"] = True
+    elif sat_in in ("n", "no"):
+        cfg["saturday_only"] = False
+
+    tg_tok = input(f"Telegram Bot Token [{'SET' if cfg.get('telegram_bot_token') else 'empty'}]: ").strip()
+    if tg_tok:
+        cfg["telegram_bot_token"] = tg_tok
+
+    tg_chat = input(f"Telegram Chat ID [{cfg.get('telegram_chat_id') or 'empty'}]: ").strip()
+    if tg_chat:
+        cfg["telegram_chat_id"] = tg_chat
+
+    disc = input(f"Discord Webhook URL [{'SET' if cfg.get('discord_webhook_url') else 'empty'}]: ").strip()
+    if disc:
+        cfg["discord_webhook_url"] = disc
+
+    saved_path = save_config(cfg)
+    print(f"\nSaved configuration to: {saved_path}")
+
+    test_in = input("Send a test notification right now? (y/n) [y]: ").strip().lower()
+    if test_in in ("", "y", "yes"):
+        notifier = Notifier(cfg, logger)
+        notifier.notify_alert("Test Notification Connected", f"Symbol={cfg['symbol']} | Mode={cfg['mode'].upper()} | Risk=${cfg['risk_dollars']:.2f}")
+    return cfg
+
+
 def setup_logger() -> logging.Logger:
     logger = logging.getLogger("btc_live_algo")
     if logger.handlers:
@@ -705,6 +760,11 @@ def run_cycle(cfg: dict, notifier: Notifier, logger: logging.Logger, force_log: 
 def main():
     parser = argparse.ArgumentParser(description="Live MT5 BTCUSD Signal & Auto-Execution Algo")
     parser.add_argument("--config", default=None, help="Optional path to config.json")
+    parser.add_argument("--setup", action="store_true", help="Interactive CLI wizard to set Telegram/Discord & trading config")
+    parser.add_argument("--tg-token", default=None, help="Save Telegram Bot Token to config.json")
+    parser.add_argument("--tg-chat-id", default=None, help="Save Telegram Chat ID to config.json")
+    parser.add_argument("--discord-webhook", default=None, help="Save Discord Webhook URL to config.json")
+    parser.add_argument("--test-notify", action="store_true", help="Send a test notification and exit")
     parser.add_argument("--mode", choices=["signal", "auto"], default=None)
     parser.add_argument("--risk", type=float, default=None)
     parser.add_argument("--once", action="store_true")
@@ -712,7 +772,28 @@ def main():
     parser.add_argument("--all-days", action="store_true", help="Allow Mon-Sat (default Saturday-only)")
     args = parser.parse_args()
 
+    logger = setup_logger()
     cfg = load_config(args.config)
+
+    if args.tg_token or args.tg_chat_id or args.discord_webhook:
+        if args.tg_token:
+            cfg["telegram_bot_token"] = args.tg_token
+        if args.tg_chat_id:
+            cfg["telegram_chat_id"] = args.tg_chat_id
+        if args.discord_webhook:
+            cfg["discord_webhook_url"] = args.discord_webhook
+        saved = save_config(cfg, Path(args.config) if args.config else None)
+        logger.info(f"Updated notification credentials in {saved}")
+
+    if args.setup:
+        cfg = run_cli_setup(cfg, logger)
+        if not args.once and not args.loop:
+            return
+
+    if args.test_notify:
+        Notifier(cfg, logger).notify_alert("Test Notification Connected", f"Symbol={cfg['symbol']} | Risk=${cfg['risk_dollars']:.2f}")
+        return
+
     if args.mode:
         cfg["mode"] = args.mode
     if args.risk is not None:
@@ -720,7 +801,6 @@ def main():
     if args.all_days:
         cfg["saturday_only"] = False
 
-    logger = setup_logger()
     notifier = Notifier(cfg, logger)
     notifier.notify_alert(
         "BTC Live Algo Started",
