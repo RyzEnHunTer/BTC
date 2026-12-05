@@ -1,0 +1,10 @@
+.env
+config.local.json
+btc_algo_state.json
+*.log
+*.csv
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
