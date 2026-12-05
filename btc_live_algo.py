@@ -424,18 +424,21 @@ def get_filling_mode(sym_info) -> int:
 
 def send_mt5_open_order(symbol: str, side: str, lots: float, sl: float, magic: int, sym_info, logger: logging.Logger) -> tuple[int | None, float | None]:
     tick = mt5.symbol_info_tick(symbol)
-    if tick is None:
+    if tick is None or float(tick.bid) <= 0 or float(tick.ask) <= 0:
+        logger.error(f"Cannot open {symbol}: invalid tick {tick}")
         return None, None
     order_type = mt5.ORDER_TYPE_BUY if side == "BUY" else mt5.ORDER_TYPE_SELL
     price = tick.ask if side == "BUY" else tick.bid
+    vol = round_lots_to_step(lots, sym_info.volume_step, sym_info.volume_min, sym_info.volume_max)
+    dev_pts = max(50, int(round(25.0 / max(float(sym_info.point), 1e-6))))
     req = {
         "action": mt5.TRADE_ACTION_DEAL,
         "symbol": symbol,
-        "volume": float(lots),
+        "volume": float(vol),
         "type": order_type,
         "price": float(price),
         "sl": float(round(sl, sym_info.digits)),
-        "deviation": 50,
+        "deviation": dev_pts,
         "magic": int(magic),
         "comment": "BTC_Gann_Live",
         "type_time": mt5.ORDER_TIME_GTC,
@@ -445,25 +448,40 @@ def send_mt5_open_order(symbol: str, side: str, lots: float, sl: float, magic: i
     if res is None or res.retcode != mt5.TRADE_RETCODE_DONE:
         logger.error(f"MT5 order_send OPEN failed: {res}")
         return None, None
-    return int(res.order), float(res.price)
+
+    # Resolve true position ticket (works on both Hedging and Netting accounts)
+    pos_ticket = int(res.order)
+    if getattr(res, "deal", 0):
+        deals = mt5.history_deals_get(ticket=int(res.deal))
+        if deals and getattr(deals[0], "position_id", 0):
+            pos_ticket = int(deals[0].position_id)
+    else:
+        open_pos = mt5.positions_get(symbol=symbol)
+        if open_pos:
+            matching = [p for p in open_pos if int(p.magic) == int(magic)]
+            if matching:
+                pos_ticket = int(matching[-1].ticket)
+    return pos_ticket, float(res.price)
 
 
 def send_mt5_close_partial(symbol: str, ticket: int, side: str, close_lots: float, magic: int, sym_info, logger: logging.Logger) -> bool:
-    if close_lots <= 0:
+    if close_lots < float(sym_info.volume_min):
         return True
     tick = mt5.symbol_info_tick(symbol)
     if tick is None:
         return False
+    vol = round_lots_to_step(close_lots, sym_info.volume_step, sym_info.volume_min, sym_info.volume_max)
     close_type = mt5.ORDER_TYPE_SELL if side == "BUY" else mt5.ORDER_TYPE_BUY
     price = tick.bid if side == "BUY" else tick.ask
+    dev_pts = max(50, int(round(25.0 / max(float(sym_info.point), 1e-6))))
     req = {
         "action": mt5.TRADE_ACTION_DEAL,
         "symbol": symbol,
-        "volume": float(round(close_lots, 8)),
+        "volume": float(vol),
         "type": close_type,
         "position": int(ticket),
         "price": float(price),
-        "deviation": 50,
+        "deviation": dev_pts,
         "magic": int(magic),
         "comment": "BTC_Gann_Partial",
         "type_time": mt5.ORDER_TIME_GTC,
@@ -716,7 +734,9 @@ def run_cycle(cfg: dict, notifier: Notifier, logger: logging.Logger, force_log: 
 
     if sig is not None:
         spread_pts = 0.0 if snap["tick_stale"] else float(tick.ask - tick.bid)
-        if spread_pts > float(cfg["max_spread_pts"]):
+        if cfg["mode"] == "auto" and snap["tick_stale"]:
+            notifier.notify_alert("Stale Tick Blocked Auto Order", f"{symbol} {sig['side']} signal fired, but MT5 tick is stale. Open {symbol} chart in MT5!")
+        elif spread_pts > float(cfg["max_spread_pts"]):
             notifier.notify_alert("Spread Guard Blocked Entry", f"{symbol} {sig['side']} skipped: spread=${spread_pts:.2f} > max ${cfg['max_spread_pts']:.2f}")
         else:
             dpp = compute_dollars_per_point(sym.trade_tick_value, sym.trade_tick_size, sym.trade_contract_size)
